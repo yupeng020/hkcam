@@ -1,0 +1,24 @@
+# Qt build output
+build-*/
+*.pro.user
+*.pro.user.*
+*.qmake.stash
+Makefile
+moc_*.cpp
+qrc_*.cpp
+ui_*.h
+*.o
+*.obj
+
+# macOS
+.DS_Store
+
+# App bundles
+*.app
+
+# Logs
+*.log
+
+# Temporary files
+*.tmp
+*.bak
