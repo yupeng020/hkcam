@@ -8,60 +8,88 @@
 | Qt | Qt 5.15.2 |
 | 构建系统 | qmake |
 | C++ 标准 | C++17 |
+| 当前相机 SDK | 海康 MVS SDK |
 
-## 2. 推荐开发顺序
+## 2. 当前开发阶段
 
-### 第一步：运行 Mock 版本
+项目已经从 Mock 版本切换为海康真实相机版本。
 
-先不接真实相机，确认程序可以正常启动和显示 Mock 图像。
-
-### 第二步：接入海康 SDK
-
-在 `hkcam.pro` 中添加海康 SDK include 和 lib 路径。
-
-### 第三步：实现 HikCamera
-
-新增：
+当前重点不是复杂界面，而是先验证真实相机链路：
 
 ```text
-src/camera/hikvision/HikCamera.h
-src/camera/hikvision/HikCamera.cpp
+SDK 路径正确
+    ↓
+程序能编译
+    ↓
+程序能枚举相机
+    ↓
+程序能打开相机
+    ↓
+程序能软触发拍照
+    ↓
+程序能显示图像
+    ↓
+程序能保存图像
 ```
 
-并让 `HikCamera` 实现 `ICamera` 接口。
+## 3. 推荐调试顺序
 
-### 第四步：在 CameraManager 中接入海康枚举
+### 第一步：确认 MVS 客户端正常
 
-在 `CameraManager::enumerateCameras()` 中调用海康 SDK 枚举接口。
+先用海康 MVS 客户端确认相机可用。
 
-### 第五步：增加图像格式转换
+### 第二步：确认 SDK 路径
 
-工业相机常见输出格式包括：
-
-1. Mono8；
-2. BayerRG8；
-3. BayerGB8；
-4. RGB8；
-5. BGR8。
-
-Qt 显示通常需要转换成 `QImage::Format_Grayscale8` 或 `QImage::Format_RGB888`。
-
-## 3. 代码规范
-
-1. 每个文件开头必须有中文文件说明；
-2. 注释尽量写清楚为什么这样设计；
-3. 不要把 SDK 调用写到界面层；
-4. 不要把 SDK 路径写到 C++ 业务代码里；
-5. 错误信息尽量返回中文；
-6. 所有资源释放函数必须可以重复安全调用。
-
-## 4. Git 提交建议
-
-每完成一个小功能提交一次：
+执行：
 
 ```bash
-git add .
-git commit -m "添加 Mock 相机拍照显示功能"
+find /Applications /opt -name MvCameraControl.h 2>/dev/null
+find /Applications /opt -name "libMvCameraControl*" 2>/dev/null
 ```
 
-不要等大量代码写完后一次性提交。
+### 第三步：设置 MVS_ROOT
+
+例如：
+
+```bash
+export MVS_ROOT=/Applications/MVS
+```
+
+### 第四步：重新运行 qmake
+
+```bash
+/Applications/Qt/5.15.2/clang_64/bin/qmake hkcam.pro
+make -j4
+```
+
+### 第五步：运行程序
+
+打开程序后观察日志：
+
+1. 枚举到几台相机；
+2. 打开是否成功；
+3. 拍照是否成功；
+4. 是否有错误码。
+
+## 4. 代码规范
+
+1. 每个文件开头必须有中文说明；
+2. 注释尽量说明设计原因；
+3. MainWindow 不直接调用海康 SDK；
+4. 海康 SDK 调用集中在 HikCamera；
+5. 错误码转换集中在 HikvisionError；
+6. SDK 路径集中在 config/hikvision_mvs.pri；
+7. 资源释放函数必须可重复安全调用；
+8. 后续连续采集必须使用线程，避免阻塞 UI。
+
+## 5. 下一步建议
+
+当前单帧拍照跑通后，建议按顺序增加：
+
+1. 曝光时间设置；
+2. 增益设置；
+3. 像素格式显示；
+4. 触发模式切换；
+5. 连续采集线程；
+6. 图像缩放和 1:1 显示；
+7. 相机参数保存。

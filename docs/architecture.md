@@ -1,20 +1,8 @@
 # hkcam 架构设计说明
 
-## 1. 为什么需要相机抽象层
+## 1. 当前架构
 
-工业视觉项目中，相机品牌经常变化。一个项目可能用海康，另一个项目可能用巴斯勒，也可能用大恒、迈德威视、映美精等品牌。
-
-如果直接在主窗口中调用具体 SDK，例如直接在 `MainWindow` 中调用海康的：
-
-```cpp
-MV_CC_EnumDevices(...);
-MV_CC_OpenDevice(...);
-MV_CC_GetOneFrameTimeout(...);
-```
-
-那么后续接入巴斯勒时，主窗口代码会大量修改，风险很高。
-
-因此本项目采用：
+当前版本已经切换为真实海康工业相机版本。
 
 ```text
 MainWindow
@@ -23,72 +11,105 @@ CameraManager
     ↓
 ICamera
     ↓
-MockCamera / HikCamera / BaslerCamera
+HikCamera
+    ↓
+海康 MVS SDK
 ```
 
-## 2. 各层职责
+## 2. 为什么不在 MainWindow 中直接调用海康 SDK
 
-### 2.1 MainWindow
+不推荐：
 
-负责界面交互：
+```cpp
+MV_CC_EnumDevices(...);
+MV_CC_OpenDevice(...);
+MV_CC_GetOneFrameTimeout(...);
+```
 
-1. 显示相机列表；
-2. 打开相机；
-3. 关闭相机；
-4. 拍照；
-5. 显示图像；
-6. 保存图像；
-7. 输出日志。
+直接写在 `MainWindow` 中。
 
-MainWindow 不应该直接包含海康 SDK 头文件。
+原因：
 
-### 2.2 CameraManager
+1. 界面层和 SDK 强耦合；
+2. 后续接入 Basler 时会大改界面；
+3. 单元测试困难；
+4. 错误处理分散；
+5. 后续支持多相机时管理混乱。
 
-负责统一相机管理：
-
-1. 枚举相机；
-2. 把不同 SDK 的设备信息转换成统一的 `CameraInfo`；
-3. 根据 `CameraInfo` 创建对应的相机对象。
-
-### 2.3 ICamera
-
-所有相机驱动的统一接口。
-
-目前接口包括：
-
-1. `open`
-2. `close`
-3. `isOpen`
-4. `captureOne`
-5. `info`
-6. `brand`
-
-### 2.4 MockCamera
-
-虚拟相机，用于没有真实相机时开发。
-
-### 2.5 HikCamera
-
-后续海康相机驱动类。
-
-### 2.6 BaslerCamera
-
-后续巴斯勒相机驱动类。
-
-## 3. 后续连续采集设计
-
-第一版只做单帧拍照。
-
-后续如果要做连续采集，建议增加采集线程：
+当前推荐：
 
 ```text
-CameraGrabThread
+MainWindow 只负责界面
+CameraManager 负责相机管理
+HikCamera 负责海康 SDK 调用
+ICamera 作为统一接口
+```
+
+## 3. CameraInfo 中 nativeDeviceInfo 的作用
+
+海康 SDK 打开相机时需要 `MV_CC_DEVICE_INFO`。
+
+但是 `CameraTypes.h` 不应该直接包含 `MvCameraControl.h`，否则所有上层文件都会被迫依赖海康 SDK。
+
+因此当前做法是：
+
+```text
+HikCamera::enumerateDevices
     ↓
-ICamera::startGrabbing()
+MV_CC_DEVICE_INFO
+    ↓
+拷贝为 QByteArray
+    ↓
+CameraInfo::nativeDeviceInfo
+    ↓
+HikCamera::open 时再还原
+```
+
+这样可以保持上层接口干净。
+
+## 4. 当前采集模式
+
+当前采用软件触发单帧采集：
+
+```text
+open()
+    ↓
+TriggerMode = On
+TriggerSource = Software
+StartGrabbing
+    ↓
+captureOne()
+    ↓
+TriggerSoftware
+GetOneFrameTimeout
+    ↓
+QImage
+```
+
+## 5. 后续连续采集设计
+
+后续如果做连续采集，不建议在 UI 线程中循环取图。
+
+推荐增加：
+
+```text
+GrabThread
+    ↓
+HikCamera::startContinuousGrabbing()
     ↓
 frameReady(CameraFrame)
     ↓
-MainWindow 显示
+MainWindow
 ```
 
-不要在 UI 线程中执行长期阻塞的采集循环。
+## 6. 多品牌扩展
+
+后续接入 Basler 时，新增：
+
+```text
+src/camera/basler/BaslerCamera.h
+src/camera/basler/BaslerCamera.cpp
+config/basler_pylon.pri
+```
+
+并让 `BaslerCamera` 实现 `ICamera`。

@@ -22,3 +22,6 @@ ui_*.h
 # Temporary files
 *.tmp
 *.bak
+
+# Local SDK path files
+local.pri

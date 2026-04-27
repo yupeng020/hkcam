@@ -2,7 +2,8 @@
  * 文件名称：MainWindow.cpp
  * 文件用途：
  *   1. 实现程序主窗口。
- *   2. 实现相机枚举、打开、关闭、拍照、图像显示、图像保存。
+ *   2. 实现真实相机枚举、打开、关闭、拍照、图像显示、图像保存。
+ *   3. 当前版本默认调用海康工业相机驱动，不再使用 Mock 虚拟相机。
  *
  * 开发者：moon
  * 邮箱：qust.moon@gmail.com
@@ -32,7 +33,15 @@ MainWindow::MainWindow(QWidget *parent)
     updateButtonState();
 
     /*
-     * 程序启动后自动枚举一次相机。
+     * 程序启动后自动枚举一次真实相机。
+     *
+     * 如果这里枚举不到相机，优先检查：
+     *   1. 海康 MVS 软件能否发现相机；
+     *   2. 相机电源是否正常；
+     *   3. USB3 或网线是否连接正常；
+     *   4. GigE 相机 IP 是否和电脑网卡同网段；
+     *   5. 相机是否被 MVS 客户端或其他程序占用；
+     *   6. macOS 防火墙/权限是否影响网络相机发现。
      */
     onRefreshCameras();
 }
@@ -46,7 +55,7 @@ MainWindow::~MainWindow()
 
 void MainWindow::buildUi()
 {
-    setWindowTitle("星晟工业相机采集测试程序 - hkcam");
+    setWindowTitle("星晟工业相机采集测试程序 - hkcam - 海康真实相机版");
     resize(1200, 800);
 
     QWidget *central = new QWidget(this);
@@ -80,16 +89,11 @@ void MainWindow::buildUi()
 
     /*
      * 图像显示区域。
-     *
-     * 使用 QScrollArea 的原因：
-     *   1. 图像尺寸可能大于窗口；
-     *   2. 后续工业相机经常是 200 万、500 万、1200 万像素；
-     *   3. 滚动区域方便查看原图细节。
      */
     m_imageLabel = new QLabel(this);
     m_imageLabel->setAlignment(Qt::AlignCenter);
     m_imageLabel->setMinimumSize(800, 450);
-    m_imageLabel->setText("暂无图像");
+    m_imageLabel->setText("暂无图像，请先刷新并打开海康相机");
     m_imageLabel->setStyleSheet("QLabel { background-color: #202020; color: #dddddd; border: 1px solid #555555; }");
 
     m_imageScrollArea = new QScrollArea(this);
@@ -103,7 +107,7 @@ void MainWindow::buildUi()
      */
     m_logTextEdit = new QTextEdit(this);
     m_logTextEdit->setReadOnly(true);
-    m_logTextEdit->setMinimumHeight(150);
+    m_logTextEdit->setMinimumHeight(170);
     mainLayout->addWidget(m_logTextEdit);
 
     connect(m_refreshButton, &QPushButton::clicked, this, &MainWindow::onRefreshCameras);
@@ -117,7 +121,6 @@ void MainWindow::onRefreshCameras()
 {
     /*
      * 如果当前已经打开相机，刷新前先关闭。
-     * 后续可以优化为刷新时保留当前相机，但第一版保持逻辑简单。
      */
     if (m_currentCamera) {
         m_currentCamera->close();
@@ -129,17 +132,27 @@ void MainWindow::onRefreshCameras()
 
     for (const CameraInfo &info : m_cameraInfos) {
         QString text = info.displayName;
+
         if (!info.serialNumber.isEmpty()) {
             text += QString("  SN:%1").arg(info.serialNumber);
         }
+
         if (!info.ipAddress.isEmpty()) {
             text += QString("  IP:%1").arg(info.ipAddress);
+        }
+
+        if (!info.userDefinedName.isEmpty()) {
+            text += QString("  用户名:%1").arg(info.userDefinedName);
         }
 
         m_cameraComboBox->addItem(text);
     }
 
-    appendLog(QString("相机枚举完成，共发现 %1 台相机。").arg(m_cameraInfos.size()));
+    appendLog(QString("真实相机枚举完成，共发现 %1 台相机。").arg(m_cameraInfos.size()));
+
+    if (m_cameraInfos.isEmpty()) {
+        appendLog("没有发现海康相机。请确认 MVS 客户端能否看到相机，以及 SDK 路径、网卡 IP、USB/网线连接是否正常。");
+    }
 
     updateButtonState();
 }
@@ -148,7 +161,7 @@ void MainWindow::onOpenCamera()
 {
     const int index = m_cameraComboBox->currentIndex();
     if (index < 0 || index >= m_cameraInfos.size()) {
-        QMessageBox::warning(this, "提示", "请先选择一台相机。");
+        QMessageBox::warning(this, "提示", "请先刷新并选择一台海康相机。");
         return;
     }
 
@@ -177,6 +190,7 @@ void MainWindow::onOpenCamera()
     }
 
     appendLog("相机打开成功：" + info.displayName);
+    appendLog("当前相机已配置为软件触发模式，点击“拍照”会执行一次 TriggerSoftware。");
     updateButtonState();
 }
 
@@ -226,7 +240,7 @@ void MainWindow::onSaveImage()
         return;
     }
 
-    const QString defaultName = QString("hkcam_%1.png")
+    const QString defaultName = QString("hkcam_hikvision_%1.png")
                                     .arg(QDateTime::currentDateTime().toString("yyyyMMdd_HHmmss_zzz"));
 
     const QString filePath = QFileDialog::getSaveFileName(
@@ -268,15 +282,6 @@ void MainWindow::showImage(const QImage &image)
         return;
     }
 
-    /*
-     * 第一版为了显示友好，按当前控件大小缩放显示。
-     * 后续可以增加：
-     *   1. 适应窗口；
-     *   2. 1:1 原图显示；
-     *   3. 鼠标滚轮缩放；
-     *   4. 鼠标拖拽平移；
-     *   5. 像素灰度值查看。
-     */
     const QSize targetSize = m_imageScrollArea->viewport()->size();
     QPixmap pixmap = QPixmap::fromImage(image).scaled(
         targetSize,
